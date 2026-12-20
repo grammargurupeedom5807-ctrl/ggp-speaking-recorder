@@ -1,0 +1,320 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Grammar Guru Peedom – Speaking Recorder</title>
+
+  <style>
+    body {
+      margin: 0;
+      padding: 20px;
+      font-family: Arial, sans-serif;
+      background: #f3f7f4;
+      color: #20352a;
+    }
+
+    .recorder-card {
+      max-width: 560px;
+      margin: 30px auto;
+      padding: 24px;
+      background: white;
+      border-radius: 16px;
+      box-shadow: 0 4px 18px rgba(0,0,0,.08);
+    }
+
+    h2 { color: #17633e; }
+
+    #question {
+      padding: 14px;
+      background: #eef6f0;
+      border-radius: 10px;
+      line-height: 1.6;
+    }
+
+    #status {
+      margin: 18px 0;
+      font-weight: bold;
+      min-height: 24px;
+    }
+
+    #transcript {
+      width: 100%;
+      min-height: 110px;
+      box-sizing: border-box;
+      padding: 12px;
+      border: 1px solid #ccd8ce;
+      border-radius: 8px;
+      line-height: 1.5;
+    }
+
+    button {
+      padding: 13px 20px;
+      margin: 8px 5px 8px 0;
+      border: 0;
+      border-radius: 8px;
+      color: white;
+      font-size: 16px;
+      cursor: pointer;
+    }
+
+    #startBtn { background: #16834b; }
+    #stopBtn { background: #c0392b; }
+    button:disabled {
+      opacity: .45;
+      cursor: not-allowed;
+    }
+
+    .hint {
+      color: #64746a;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="recorder-card">
+    <h2>🎤 Speaking Practice</h2>
+
+    <p><strong>Your question:</strong></p>
+    <div id="question">Loading question...</div>
+
+    <p id="status">Ready to record.</p>
+
+    <button id="startBtn">Start Recording</button>
+    <button id="stopBtn" disabled>Stop Recording</button>
+
+    <p><strong>Your speech transcript:</strong></p>
+    <textarea id="transcript" readonly
+      placeholder="Your spoken words will appear here..."></textarea>
+
+    <p class="hint">
+      Speak naturally. You may pause to breathe or think.
+      Recording continues until you press Stop.
+    </p>
+  </div>
+
+<script>
+(() => {
+  const params = new URLSearchParams(location.search);
+
+  const question = params.get("question") || "";
+  const itemId = params.get("itemId") || "";
+  const token = params.get("token") || "";
+  const parentOrigin = params.get("parentOrigin") || "";
+
+  const questionBox = document.getElementById("question");
+  const statusBox = document.getElementById("status");
+  const transcriptBox = document.getElementById("transcript");
+  const startBtn = document.getElementById("startBtn");
+  const stopBtn = document.getElementById("stopBtn");
+
+  questionBox.textContent = question || "No question supplied.";
+
+  let mediaStream = null;
+  let mediaRecorder = null;
+  let audioChunks = [];
+  let recognition = null;
+  let recording = false;
+  let stopping = false;
+  let finalTranscript = "";
+  let recognitionUnavailable = false;
+
+  const SpeechRecognition =
+    window.SpeechRecognition ||
+    window.webkitSpeechRecognition;
+
+  function setStatus(message) {
+    statusBox.textContent = message;
+  }
+
+  function updateTranscript() {
+    transcriptBox.value = finalTranscript.trim();
+  }
+
+  function startRecognition() {
+    if (!SpeechRecognition || stopping || !recording) return;
+
+    try {
+      recognition = new SpeechRecognition();
+      recognition.lang = "en-IN";
+      recognition.continuous = true;
+      recognition.interimResults = false;
+
+      recognition.onresult = event => {
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          if (event.results[i].isFinal) {
+            const words = event.results[i][0].transcript.trim();
+            if (words) {
+              finalTranscript +=
+                (finalTranscript ? " " : "") + words;
+              updateTranscript();
+            }
+          }
+        }
+      };
+
+      recognition.onerror = event => {
+        if (
+          event.error === "not-allowed" ||
+          event.error === "service-not-allowed"
+        ) {
+          recognitionUnavailable = true;
+          setStatus("Microphone or speech recognition permission was denied.");
+        }
+      };
+
+      recognition.onend = () => {
+        if (recording && !stopping && !recognitionUnavailable) {
+          setTimeout(startRecognition, 300);
+        }
+      };
+
+      recognition.start();
+
+    } catch (error) {
+      if (recording && !stopping) {
+        setTimeout(startRecognition, 700);
+      }
+    }
+  }
+
+  async function startRecording() {
+    if (!SpeechRecognition) {
+      setStatus("Speech recognition is not supported in this browser. Please use Chrome or Edge.");
+      return;
+    }
+
+    if (!window.MediaRecorder) {
+      setStatus("Audio recording is not supported in this browser.");
+      return;
+    }
+
+    if (!window.opener || !token || !parentOrigin) {
+      setStatus("This recorder must be opened from the Practice tab.");
+      return;
+    }
+
+    try {
+      setStatus("Requesting microphone permission...");
+
+      mediaStream = await navigator.mediaDevices.getUserMedia({
+        audio: true
+      });
+
+      const mimeCandidates = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/mp4"
+      ];
+
+      const selectedMime = mimeCandidates.find(type =>
+        MediaRecorder.isTypeSupported(type)
+      );
+
+      mediaRecorder = selectedMime
+        ? new MediaRecorder(mediaStream, { mimeType: selectedMime })
+        : new MediaRecorder(mediaStream);
+
+      audioChunks = [];
+      finalTranscript = "";
+      recognitionUnavailable = false;
+      stopping = false;
+
+      mediaRecorder.ondataavailable = event => {
+        if (event.data && event.data.size > 0) {
+          audioChunks.push(event.data);
+        }
+      };
+
+      mediaRecorder.onstop = () => {
+        const mimeType =
+          mediaRecorder.mimeType || "audio/webm";
+
+        const audioBlob = new Blob(audioChunks, {
+          type: mimeType
+        });
+
+        mediaStream.getTracks().forEach(track => track.stop());
+
+        const transcript = finalTranscript.trim();
+
+        if (!transcript) {
+          setStatus("No transcript was captured. Please try recording again.");
+          startBtn.disabled = false;
+          stopBtn.disabled = true;
+          return;
+        }
+
+        if (audioBlob.size > 8 * 1024 * 1024) {
+          setStatus("Recording is too large. Please make a shorter recording.");
+          startBtn.disabled = false;
+          stopBtn.disabled = true;
+          return;
+        }
+
+        setStatus("Sending your recording to the Practice tab...");
+
+        window.opener.postMessage({
+          type: "GGP_SPEAKING_RECORDING",
+          token: token,
+          itemId: itemId,
+          transcript: transcript,
+          mimeType: mimeType,
+          audioBlob: audioBlob
+        }, parentOrigin);
+
+        setStatus("Recording sent. Please return to your Practice tab.");
+        startBtn.disabled = true;
+        stopBtn.disabled = true;
+      };
+
+      recording = true;
+      mediaRecorder.start(1000);
+
+      startBtn.disabled = true;
+      stopBtn.disabled = false;
+
+      setStatus("🔴 Recording. Speak naturally; pauses are allowed.");
+
+      startRecognition();
+
+    } catch (error) {
+      setStatus("Could not start recording: " + error.message);
+
+      if (mediaStream) {
+        mediaStream.getTracks().forEach(track => track.stop());
+      }
+
+      startBtn.disabled = false;
+      stopBtn.disabled = true;
+    }
+  }
+
+  function stopRecording() {
+    if (!recording || !mediaRecorder) return;
+
+    recording = false;
+    stopping = true;
+
+    try {
+      if (recognition) recognition.stop();
+    } catch (e) {}
+
+    stopBtn.disabled = true;
+    setStatus("Finishing recording...");
+
+    if (mediaRecorder.state !== "inactive") {
+      mediaRecorder.stop();
+    }
+  }
+
+  startBtn.addEventListener("click", startRecording);
+  stopBtn.addEventListener("click", stopRecording);
+
+})();
+</script>
+</body>
+</html>
