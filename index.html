@@ -39,16 +39,6 @@
       min-height: 24px;
     }
 
-    #transcript {
-      width: 100%;
-      min-height: 110px;
-      box-sizing: border-box;
-      padding: 12px;
-      border: 1px solid #ccd8ce;
-      border-radius: 8px;
-      line-height: 1.5;
-    }
-
     button {
       padding: 13px 20px;
       margin: 8px 5px 8px 0;
@@ -76,9 +66,7 @@
 </head>
 
 <body>
-
   <div class="recorder-card">
-
     <h2>🎤 Speaking Practice</h2>
 
     <p><strong>Your question:</strong></p>
@@ -89,24 +77,14 @@
     <button id="startBtn">Start Recording</button>
     <button id="stopBtn" disabled>Stop Recording</button>
 
-    <p><strong>Your speech transcript:</strong></p>
-
-    <textarea
-      id="transcript"
-      readonly
-      placeholder="Your spoken words will appear here..."
-    ></textarea>
-
     <p class="hint">
       Speak naturally. You may pause to breathe or think.
       Recording continues until you press Stop.
     </p>
-
   </div>
 
 <script>
 (() => {
-
   const params = new URLSearchParams(location.search);
 
   const question = params.get("question") || "";
@@ -116,7 +94,6 @@
 
   const questionBox = document.getElementById("question");
   const statusBox = document.getElementById("status");
-  const transcriptBox = document.getElementById("transcript");
   const startBtn = document.getElementById("startBtn");
   const stopBtn = document.getElementById("stopBtn");
 
@@ -125,190 +102,32 @@
   let mediaStream = null;
   let mediaRecorder = null;
   let audioChunks = [];
-  let recognition = null;
   let recording = false;
-  let stopping = false;
   let audioStopFinalized = false;
-  let finalTranscript = "";
-  let recognitionUnavailable = false;
-
-  const SpeechRecognition =
-    window.SpeechRecognition ||
-    window.webkitSpeechRecognition;
 
   function setStatus(message) {
     statusBox.textContent = message;
   }
 
-  function updateTranscript() {
-    transcriptBox.value = finalTranscript.trim();
-  }
-
-  // SPEECH RECOGNITION
-
-  function startRecognition() {
-
-    if (!SpeechRecognition || stopping || !recording) return;
-
-    try {
-
-      recognition = new SpeechRecognition();
-
-      recognition.lang = "en-IN";
-      recognition.continuous = true;
-      recognition.interimResults = false;
-
-      recognition.onresult = event => {
-
-        for (
-          let i = event.resultIndex;
-          i < event.results.length;
-          i++
-        ) {
-
-          if (event.results[i].isFinal) {
-
-            const words =
-              event.results[i][0].transcript.trim();
-
-            if (words) {
-
-              finalTranscript +=
-                (finalTranscript ? " " : "") + words;
-
-              updateTranscript();
-            }
-          }
-        }
-      };
-
-      recognition.onerror = event => {
-
-        console.log(
-          "Speech recognition error:",
-          event.error
-        );
-
-        if (
-          event.error === "not-allowed" ||
-          event.error === "service-not-allowed"
-        ) {
-
-          recognitionUnavailable = true;
-
-          setStatus(
-            "Speech recognition permission was denied. Check Chrome site permissions."
-          );
-
-        } else if (event.error === "network") {
-
-          recognitionUnavailable = true;
-
-          setStatus(
-            "Speech recognition network error. Check your internet connection."
-          );
-
-        } else if (event.error === "audio-capture") {
-
-          recognitionUnavailable = true;
-
-          setStatus(
-            "Speech recognition could not access the microphone."
-          );
-
-        } else if (
-          event.error === "language-not-supported"
-        ) {
-
-          recognitionUnavailable = true;
-
-          setStatus(
-            "English speech recognition is unavailable on this device."
-          );
-
-        } else if (event.error === "no-speech") {
-
-          setStatus(
-            "No speech detected yet. Please continue speaking."
-          );
-
-        } else {
-
-          setStatus(
-            "Speech recognition issue: " + event.error
-          );
-        }
-      };
-
-      recognition.onend = () => {
-
-        if (stopping) {
-
-          finishAudioCapture();
-          return;
-        }
-
-        if (recording && !recognitionUnavailable) {
-
-          setTimeout(startRecognition, 500);
-        }
-      };
-
-      recognition.start();
-
-    } catch (error) {
-
-      console.log("Recognition start error:", error);
-
-      if (recording && !stopping) {
-        setTimeout(startRecognition, 700);
-      }
-    }
-  }
-
-  // START RECORDING
-
   async function startRecording() {
-
-    if (!SpeechRecognition) {
-
-      setStatus(
-        "Speech recognition is not supported in this browser. Please use Chrome or Edge."
-      );
-
+    if (!window.MediaRecorder ||
+        !navigator.mediaDevices ||
+        !navigator.mediaDevices.getUserMedia) {
+      setStatus("Audio recording is not supported in this browser.");
       return;
     }
 
-    if (!window.MediaRecorder) {
-
-      setStatus(
-        "Audio recording is not supported in this browser."
-      );
-
-      return;
-    }
-
-    if (
-      !window.opener ||
-      !token ||
-      !parentOrigin
-    ) {
-
-      setStatus(
-        "This recorder must be opened from the Practice tab."
-      );
-
+    if (!window.opener || !token || !parentOrigin) {
+      setStatus("This recorder must be opened from the Practice tab.");
       return;
     }
 
     try {
-
       setStatus("Requesting microphone permission...");
 
-      mediaStream =
-        await navigator.mediaDevices.getUserMedia({
-          audio: true
-        });
+      mediaStream = await navigator.mediaDevices.getUserMedia({
+        audio: true
+      });
 
       const mimeCandidates = [
         "audio/webm;codecs=opus",
@@ -316,122 +135,73 @@
         "audio/mp4"
       ];
 
-      const selectedMime = mimeCandidates.find(
-        type => MediaRecorder.isTypeSupported(type)
+      const selectedMime = mimeCandidates.find(type =>
+        MediaRecorder.isTypeSupported(type)
       );
 
       mediaRecorder = selectedMime
-        ? new MediaRecorder(
-            mediaStream,
-            { mimeType: selectedMime }
-          )
+        ? new MediaRecorder(mediaStream, { mimeType: selectedMime })
         : new MediaRecorder(mediaStream);
 
-      // RESET RECORDING VARIABLES
-
       audioChunks = [];
-      finalTranscript = "";
-      recognitionUnavailable = false;
-      stopping = false;
       audioStopFinalized = false;
 
-      transcriptBox.value = "";
-
       mediaRecorder.ondataavailable = event => {
-
         if (event.data && event.data.size > 0) {
           audioChunks.push(event.data);
         }
       };
 
-      // WHEN AUDIO RECORDING FINISHES
-
       mediaRecorder.onstop = () => {
-
-        const mimeType =
-          mediaRecorder.mimeType || "audio/webm";
+        const mimeType = mediaRecorder.mimeType || "audio/webm";
 
         const audioBlob = new Blob(audioChunks, {
           type: mimeType
         });
 
-        mediaStream.getTracks().forEach(
-          track => track.stop()
-        );
+        mediaStream.getTracks().forEach(track => track.stop());
 
-        const transcript = finalTranscript.trim();
-
-        if (!transcript) {
-
-          setStatus(
-            "No transcript was captured. Please try recording again."
-          );
-
+        if (!audioBlob.size) {
+          setStatus("No audio was recorded. Please try again.");
           startBtn.disabled = false;
-          stopBtn.disabled = true;
-
           return;
         }
 
         if (audioBlob.size > 8 * 1024 * 1024) {
-
-          setStatus(
-            "Recording is too large. Please make a shorter recording."
-          );
-
+          setStatus("Recording is too large. Please make a shorter recording.");
           startBtn.disabled = false;
-          stopBtn.disabled = true;
-
           return;
         }
 
-        setStatus(
-          "Sending your recording to the Practice tab..."
-        );
+        setStatus("Sending your audio to the Practice tab...");
 
         window.opener.postMessage({
-
           type: "GGP_SPEAKING_RECORDING",
           token: token,
           itemId: itemId,
-          transcript: transcript,
           mimeType: mimeType,
           audioBlob: audioBlob
-
         }, parentOrigin);
 
-        setStatus(
-          "Recording sent. Please return to your Practice tab."
-        );
+        setStatus("Audio sent. Please return to your Practice tab.");
 
         startBtn.disabled = true;
         stopBtn.disabled = true;
       };
 
       recording = true;
-
       mediaRecorder.start(1000);
 
       startBtn.disabled = true;
       stopBtn.disabled = false;
 
-      setStatus(
-        "🔴 Recording. Speak naturally; pauses are allowed."
-      );
-
-      startRecognition();
+      setStatus("🔴 Recording. Speak naturally; pauses are allowed.");
 
     } catch (error) {
-
-      setStatus(
-        "Could not start recording: " + error.message
-      );
+      setStatus("Could not start recording: " + error.message);
 
       if (mediaStream) {
-
-        mediaStream.getTracks().forEach(
-          track => track.stop()
-        );
+        mediaStream.getTracks().forEach(track => track.stop());
       }
 
       recording = false;
@@ -440,70 +210,23 @@
     }
   }
 
-  // FINISH AUDIO CAPTURE
+  function stopRecording() {
+    if (!recording || !mediaRecorder) return;
 
-  function finishAudioCapture() {
+    recording = false;
+    stopBtn.disabled = true;
+    setStatus("Finishing your recording...");
 
-    if (audioStopFinalized) return;
-
-    audioStopFinalized = true;
-
-    if (
-      mediaRecorder &&
-      mediaRecorder.state !== "inactive"
-    ) {
-
+    if (!audioStopFinalized && mediaRecorder.state !== "inactive") {
+      audioStopFinalized = true;
       mediaRecorder.stop();
     }
   }
 
-  // STOP RECORDING
-
-  function stopRecording() {
-
-    if (!recording || !mediaRecorder) return;
-
-    recording = false;
-    stopping = true;
-
-    stopBtn.disabled = true;
-
-    setStatus("Finishing speech recognition...");
-
-    if (recognition) {
-
-      try {
-
-        recognition.stop();
-
-        // Fallback if the browser does not fire onend.
-        setTimeout(finishAudioCapture, 2500);
-
-      } catch (error) {
-
-        finishAudioCapture();
-      }
-
-    } else {
-
-      finishAudioCapture();
-    }
-  }
-
-  // CONNECT BUTTONS
-
-  startBtn.addEventListener(
-    "click",
-    startRecording
-  );
-
-  stopBtn.addEventListener(
-    "click",
-    stopRecording
-  );
+  startBtn.addEventListener("click", startRecording);
+  stopBtn.addEventListener("click", stopRecording);
 
 })();
 </script>
-
 </body>
 </html>
